@@ -1,0 +1,337 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ระบบสุ่มวงล้อ - ห้ามซ้ำ & มีเงื่อนไข</title>
+    <style>
+        body {
+            font-family: 'Sarabun', sans-serif;
+            background: #f0f2f5;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            margin: 0;
+            flex-direction: column;
+        }
+
+        .container {
+            background: white;
+            padding: 2rem;
+            border-radius: 15px;
+            box-shadow: 0 4px 15px rgba(0,0,0,0.1);
+            text-align: center;
+            max-width: 400px;
+            width: 90%;
+        }
+
+        h1 { margin-bottom: 20px; color: #333; }
+        
+        input, button {
+            padding: 10px;
+            margin: 10px 0;
+            width: 100%;
+            box-sizing: border-box;
+            border-radius: 5px;
+            border: 1px solid #ddd;
+            font-size: 16px;
+        }
+
+        button {
+            background-color: #007bff;
+            color: white;
+            border: none;
+            cursor: pointer;
+            font-weight: bold;
+            transition: 0.3s;
+        }
+
+        button:hover { background-color: #0056b3; }
+        button:disabled { background-color: #ccc; cursor: not-allowed; }
+
+        /* Wheel Styles */
+        .wheel-container {
+            position: relative;
+            width: 300px;
+            height: 300px;
+            margin: 0 auto 20px;
+            display: none; /* Hidden by default */
+        }
+
+        canvas {
+            width: 100%;
+            height: 100%;
+            border-radius: 50%;
+            border: 5px solid #333;
+            box-shadow: 0 0 10px rgba(0,0,0,0.2);
+            transition: transform 4s cubic-bezier(0.17, 0.67, 0.12, 0.99); /* Easing for spin */
+        }
+
+        .arrow {
+            position: absolute;
+            top: -10px;
+            left: 50%;
+            transform: translateX(-50%);
+            width: 0; 
+            height: 0; 
+            border-left: 15px solid transparent;
+            border-right: 15px solid transparent;
+            border-top: 25px solid #ff0000;
+            z-index: 10;
+        }
+
+        #resultArea {
+            margin-top: 20px;
+            font-size: 1.5rem;
+            font-weight: bold;
+            color: #28a745;
+        }
+
+        .hidden { display: none; }
+        .error { color: red; font-size: 0.9rem; }
+        
+        .reset-btn {
+            background-color: #dc3545;
+            margin-top: 20px;
+            font-size: 0.8rem;
+            width: auto;
+            padding: 5px 15px;
+        }
+    </style>
+</head>
+<body>
+
+    <div class="container" id="loginPage">
+        <h1>เข้าสู่ระบบสุ่ม</h1>
+        <input type="text" id="usernameInput" placeholder="ชื่อผู้ใช้ (B1, B2, B3)">
+        <button onclick="handleLogin()">เข้าสู่ระบบ</button>
+        <p class="error" id="loginError"></p>
+        <p style="font-size: 0.8rem; color: #666;">รายชื่อ: B1, B2, B3</p>
+    </div>
+
+    <div class="container hidden" id="gamePage">
+        <h2 id="welcomeText">สวัสดี</h2>
+        
+        <div class="wheel-container" id="wheelContainer">
+            <div class="arrow"></div>
+            <canvas id="wheelCanvas" width="500" height="500"></canvas>
+        </div>
+
+        <button id="spinBtn" onclick="spinWheel()">เริ่มสุ่ม!</button>
+        <div id="resultArea"></div>
+        <button onclick="logout()" style="background-color: #6c757d;">ออกจากระบบ</button>
+        
+        <hr>
+        <button class="reset-btn" onclick="resetSystem()">รีเซ็ตระบบใหม่ทั้งหมด</button>
+    </div>
+
+    <script>
+        // --- การตั้งค่าข้อมูล ---
+        const users = ['B1', 'B2', 'B3'];
+        // ของรางวัลทั้งหมด (ชื่อคนที่จะถูกสุ่มได้)
+        const allPrizes = ['ข้าว', 'เอิร์ธ', 'กมล'];
+        
+        // กฎข้อห้าม: Key คือคนกดสุ่ม, Value คือสิ่งที่ห้ามได้
+        const restrictions = {
+            'B1': 'ข้าว',
+            'B2': 'เอิร์ธ',
+            'B3': 'กมล'
+        };
+
+        // สีสำหรับวงล้อ
+        const colors = ['#FFDDC1', '#FFABAB', '#FFC3A0', '#D5AAFF', '#85E3FF', '#B9F6CA'];
+
+        // --- ตัวแปรระบบ ---
+        let currentUser = null;
+        let currentRotation = 0;
+        let isSpinning = false;
+
+        // โหลดข้อมูลจาก localStorage หรือสร้างใหม่
+        function loadState() {
+            const saved = localStorage.getItem('wheelGameState');
+            if (saved) {
+                return JSON.parse(saved);
+            }
+            return {
+                takenPrizes: [], // ของที่ออกไปแล้ว
+                userHistory: {}  // ใครได้อะไรไปแล้วบ้าง { 'B1': 'เอิร์ธ' }
+            };
+        }
+
+        let gameState = loadState();
+
+        // --- ฟังก์ชัน Login ---
+        function handleLogin() {
+            const input = document.getElementById('usernameInput').value.trim().toUpperCase();
+            const errorMsg = document.getElementById('loginError');
+
+            if (users.includes(input)) {
+                currentUser = input;
+                document.getElementById('loginPage').classList.add('hidden');
+                document.getElementById('gamePage').classList.remove('hidden');
+                document.getElementById('welcomeText').innerText = `ผู้ใช้งาน: ${currentUser}`;
+                errorMsg.innerText = '';
+                
+                checkUserStatus();
+            } else {
+                errorMsg.innerText = 'ชื่อไม่ถูกต้อง กรุณาใช้ B1, B2 หรือ B3';
+            }
+        }
+
+        function logout() {
+            currentUser = null;
+            document.getElementById('loginPage').classList.remove('hidden');
+            document.getElementById('gamePage').classList.add('hidden');
+            document.getElementById('usernameInput').value = '';
+            document.getElementById('resultArea').innerText = '';
+            resetWheelUI();
+        }
+
+        // --- ตรวจสอบสถานะผู้ใช้ ---
+        function checkUserStatus() {
+            const spinBtn = document.getElementById('spinBtn');
+            const resultArea = document.getElementById('resultArea');
+            const wheelContainer = document.getElementById('wheelContainer');
+
+            // ถ้าคนนี้เคยสุ่มไปแล้ว
+            if (gameState.userHistory[currentUser]) {
+                wheelContainer.style.display = 'none';
+                spinBtn.style.display = 'none';
+                resultArea.innerText = `คุณได้: ${gameState.userHistory[currentUser]} ไปแล้ว`;
+            } else {
+                // ถ้ายังไม่เคยสุ่ม ให้แสดงวงล้อ
+                wheelContainer.style.display = 'block';
+                spinBtn.style.display = 'block';
+                spinBtn.disabled = false;
+                resultArea.innerText = '';
+                
+                // วาดวงล้อโดยแสดงเฉพาะของที่เหลืออยู่ และ "ตัดตัวที่ห้ามออก" (Visual Only)
+                // หมายเหตุ: เพื่อความตื่นเต้น เราจะโชว์ของที่เหลืออยู่ทั้งหมดในวงล้อ 
+                // แต่ตอนสุ่มจริงระบบจะล็อกผลตามเงื่อนไข
+                const availablePrizes = allPrizes.filter(p => !gameState.takenPrizes.includes(p));
+                drawWheel(availablePrizes);
+            }
+        }
+
+        // --- วาดวงล้อ ---
+        function drawWheel(items) {
+            const canvas = document.getElementById('wheelCanvas');
+            const ctx = canvas.getContext('2d');
+            const arc = Math.PI * 2 / (items.length || 1);
+            const radius = canvas.width / 2;
+
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            if (items.length === 0) {
+                // กรณีของหมด
+                ctx.font = "30px Sarabun";
+                ctx.fillStyle = "black";
+                ctx.textAlign = "center";
+                ctx.fillText("จับฉลากครบแล้ว", radius, radius);
+                return;
+            }
+
+            items.forEach((item, index) => {
+                const angle = index * arc;
+                ctx.beginPath();
+                ctx.fillStyle = colors[index % colors.length];
+                ctx.moveTo(radius, radius);
+                ctx.arc(radius, radius, radius, angle, angle + arc);
+                ctx.lineTo(radius, radius);
+                ctx.fill();
+
+                // Text
+                ctx.save();
+                ctx.translate(radius + Math.cos(angle + arc / 2) * (radius - 50), radius + Math.sin(angle + arc / 2) * (radius - 50));
+                ctx.rotate(angle + arc / 2 + Math.PI / 2);
+                ctx.fillStyle = "black";
+                ctx.font = "bold 30px Sarabun";
+                ctx.fillText(item, -ctx.measureText(item).width / 2, 0);
+                ctx.restore();
+            });
+        }
+
+        // --- ระบบสุ่ม (Logic สำคัญ) ---
+        function spinWheel() {
+            if (isSpinning) return;
+            
+            // 1. หาของที่เหลืออยู่
+            const remaining = allPrizes.filter(p => !gameState.takenPrizes.includes(p));
+            
+            // 2. กรองของที่ "ผู้ใช้คนนี้ห้ามได้"
+            // กฎ: ห้ามได้ชื่อต้องห้ามของตัวเอง
+            const validOptions = remaining.filter(item => item !== restrictions[currentUser]);
+
+            if (validOptions.length === 0) {
+                alert("เกิดข้อผิดพลาด: ไม่เหลือตัวเลือกที่ถูกต้องสำหรับคุณ (อาจเกิด Deadlock ในการสุ่มคนก่อนหน้า) กรุณารีเซ็ต");
+                return;
+            }
+
+            // 3. สุ่มผลลัพธ์จากตัวเลือกที่ถูกต้อง
+            const result = validOptions[Math.floor(Math.random() * validOptions.length)];
+            
+            // เตรียม Animation
+            isSpinning = true;
+            document.getElementById('spinBtn').disabled = true;
+            
+            // คำนวณองศาให้เข็มไปหยุดที่ result
+            // ต้องหาว่า result อยู่ index ที่เท่าไหร่ในวงล้อที่วาดอยู่ (remaining)
+            const resultIndex = remaining.indexOf(result);
+            const segmentSize = 360 / remaining.length;
+            
+            // คำนวณการหมุน (หมุนอย่างน้อย 5 รอบ + องศาที่ต้องตก)
+            // การวาดเริ่มที่ 0 (ขวา) เข็มอยู่ข้างบน (270deg หรือ -90)
+            // ต้องปรับจูนองศาให้ตรง index
+            const stopAngle = 270 - (resultIndex * segmentSize) - (segmentSize / 2); 
+            const randomOffset = 0; // ตัด random เล็กน้อยเพื่อให้ตรงกลางช่องเป๊ะๆ หรือจะสุ่มก็ได้
+            const totalRotation = (360 * 5) + stopAngle; // หมุน 5 รอบ
+
+            const canvas = document.getElementById('wheelCanvas');
+            canvas.style.transform = `rotate(${totalRotation}deg)`;
+
+            // รอ Animation จบ (4 วินาทีตาม CSS)
+            setTimeout(() => {
+                isSpinning = false;
+                canvas.style.transition = 'none';
+                canvas.style.transform = `rotate(${stopAngle % 360}deg)`; // Reset rotation value but keep position visually
+                // คืนค่า transition สำหรับรอบหน้า (ต้องใช้ setTimeout เล็กน้อย)
+                setTimeout(() => canvas.style.transition = 'transform 4s cubic-bezier(0.17, 0.67, 0.12, 0.99)', 50);
+
+                // บันทึกผล
+                saveResult(result);
+            }, 4000);
+        }
+
+        function saveResult(prize) {
+            // อัปเดต State
+            gameState.takenPrizes.push(prize);
+            gameState.userHistory[currentUser] = prize;
+            localStorage.setItem('wheelGameState', JSON.stringify(gameState));
+
+            // แสดงผล
+            document.getElementById('resultArea').innerText = `ยินดีด้วย! คุณได้: ${prize}`;
+            document.getElementById('spinBtn').style.display = 'none'; // ซ่อนปุ่มสุ่ม
+        }
+
+        function resetWheelUI() {
+            const canvas = document.getElementById('wheelCanvas');
+            canvas.style.transition = 'none';
+            canvas.style.transform = 'rotate(0deg)';
+            setTimeout(() => canvas.style.transition = 'transform 4s cubic-bezier(0.17, 0.67, 0.12, 0.99)', 50);
+        }
+
+        function resetSystem() {
+            if(confirm("ต้องการรีเซ็ตข้อมูลการสุ่มทั้งหมดใช่หรือไม่?")) {
+                localStorage.removeItem('wheelGameState');
+                gameState = { takenPrizes: [], userHistory: {} };
+                location.reload();
+            }
+        }
+
+        // เริ่มต้นวาดวงล้อเปล่าๆ (หรือเต็ม)
+        drawWheel(allPrizes);
+
+    </script>
+</body>
+</html> 

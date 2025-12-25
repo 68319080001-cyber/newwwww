@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>สุ่มวงล้อออนไลน์ - Realtime</title>
+    <style>
+        body { font-family: 'Sarabun', sans-serif; background: #f0f2f5; display: flex; flex-direction: column; align-items: center; min-height: 100vh; margin: 0; }
+        .container { background: white; padding: 2rem; border-radius: 15px; box-shadow: 0 4px 15px rgba(0,0,0,0.1); text-align: center; max-width: 400px; width: 90%; margin-top: 20px;}
+        input, button { padding: 10px; margin: 10px 0; width: 100%; border-radius: 5px; border: 1px solid #ddd; font-size: 16px; }
+        button { background-color: #007bff; color: white; border: none; cursor: pointer; font-weight: bold; }
+        button:hover { background-color: #0056b3; }
+        button:disabled { background-color: #ccc; cursor: not-allowed; }
+        .hidden { display: none; }
+        .error { color: red; }
+        .result-box { margin-top: 20px; padding: 15px; background: #e8f5e9; color: #2e7d32; border-radius: 10px; display: none;}
+        
+        /* Loading Overlay */
+        #loading { position: fixed; top:0; left:0; width:100%; height:100%; background:rgba(255,255,255,0.8); z-index:99; display:flex; justify-content:center; align-items:center; font-size:20px; display:none;}
+    </style>
+</head>
+<body>
+
+    <div id="loading">กำลังเชื่อมต่อข้อมูล...</div>
+
+    <div class="container" id="loginPage">
+        <h1>เข้าสู่ระบบสุ่ม (ออนไลน์)</h1>
+        <input type="text" id="usernameInput" placeholder="ใส่ชื่อ B1, B2 หรือ B3">
+        <button onclick="handleLogin()">เข้าใช้งาน</button>
+        <p class="error" id="loginError"></p>
+    </div>
+
+    <div class="container hidden" id="gamePage">
+        <h2 id="welcomeText"></h2>
+        <div id="statusText" style="color: #666; margin-bottom: 10px;">สถานะ: รอข้อมูล...</div>
+        
+        <div id="wheelArea" style="margin: 20px 0;">
+            <div style="font-size: 50px;">🎰</div>
+        </div>
+
+        <button id="spinBtn" onclick="spinOnline()">กดปุ่มเพื่อสุ่ม!</button>
+        
+        <div id="myResult" class="result-box">
+            <h3>ยินดีด้วย!</h3>
+            <div id="resultValue" style="font-size: 2rem; font-weight: bold;"></div>
+            <p style="font-size: 0.8rem;">(ผลลัพธ์นี้รู้แค่คุณเท่านั้น)</p>
+        </div>
+
+        <button onclick="location.reload()" style="background:#6c757d; margin-top:20px;">ออกจากระบบ</button>
+    </div>
+
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-app.js";
+        import { getDatabase, ref, set, onValue, update, get, child } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-database.js";
+
+        // ==========================================================
+        // 1. นำค่า config จาก Firebase Console มาใส่ตรงนี้แทนที่เดิม
+        // ==========================================================
+       const firebaseConfig = {
+            apiKey: "AIzaSyBum-65xAKsT1CgzFCQafkzI7fZ3IEBD3g",
+            authDomain: "mama-9a0ed.firebaseapp.com",
+            
+            // --- จุดที่แก้คือบรรทัดนี้ครับ ---
+            databaseURL: "https://mama-9a0ed-default-rtdb.asia-southeast1.firebasedatabase.app",
+            // -----------------------------
+
+            projectId: "mama-9a0ed",
+            storageBucket: "mama-9a0ed.firebasestorage.app",
+            messagingSenderId: "838396635178",
+            appId: "1:838396635178:web:82651a8159af4232b0bb53",
+            measurementId: "G-J4ZYPB86NC"
+        };
+        
+        
+        // ==========================================================
+
+        // เริ่มต้น Firebase
+        const app = initializeApp(firebaseConfig);
+        const db = getDatabase(app);
+
+        // ตัวแปรระบบ
+        const allPrizes = ['ข้าว', 'เอิร์ธ', 'กมล'];
+        const restrictions = { 'B1': 'ข้าว', 'B2': 'เอิร์ธ', 'B3': 'กมล' };
+        let currentUser = "";
+        let dbData = { taken: [], history: {} };
+
+        // ทำให้ฟังก์ชันใช้ได้ใน HTML (Global Scope)
+        window.handleLogin = handleLogin;
+        window.spinOnline = spinOnline;
+
+        // --- ฟังชั่นก์หลัก ---
+
+        function handleLogin() {
+            const input = document.getElementById('usernameInput').value.trim().toUpperCase();
+            const allowed = ['B1', 'B2', 'B3'];
+            
+            if (!allowed.includes(input)) {
+                document.getElementById('loginError').innerText = "ชื่อไม่ถูกต้อง! ใช้ B1, B2, B3 เท่านั้น";
+                return;
+            }
+
+            currentUser = input;
+            document.getElementById('loginPage').classList.add('hidden');
+            document.getElementById('gamePage').classList.remove('hidden');
+            document.getElementById('welcomeText').innerText = `ผู้ใช้: ${currentUser}`;
+
+            // เริ่มดึงข้อมูล Realtime
+            listenToData();
+        }
+
+        function listenToData() {
+            const dbRef = ref(db, 'gameState');
+            document.getElementById('loading').style.display = 'flex';
+
+            onValue(dbRef, (snapshot) => {
+                document.getElementById('loading').style.display = 'none';
+                const data = snapshot.val() || { taken: [], history: {} };
+                
+                // แปลงข้อมูลให้จัดการง่าย
+                if (!data.taken) data.taken = [];
+                if (!data.history) data.history = {};
+                
+                dbData = data; // อัปเดตตัวแปร Global
+                updateUI();
+            });
+        }
+
+        function updateUI() {
+            const btn = document.getElementById('spinBtn');
+            const resultBox = document.getElementById('myResult');
+            const resultValue = document.getElementById('resultValue');
+            const statusText = document.getElementById('statusText');
+
+            // 1. เช็กว่าเราเคยเล่นไปหรือยัง
+            if (dbData.history[currentUser]) {
+                btn.style.display = 'none';
+                resultBox.style.display = 'block';
+                resultValue.innerText = dbData.history[currentUser];
+                statusText.innerText = "คุณได้รับสิทธิ์เลือกไปแล้ว";
+                return;
+            }
+
+            // 2. ถ้ายังไม่เล่น เช็กว่าของหมดหรือยัง
+            if (dbData.taken.length >= allPrizes.length) {
+                btn.disabled = true;
+                btn.innerText = "ของรางวัลหมดแล้ว";
+                statusText.innerText = "จบกิจกรรม";
+                return;
+            }
+
+            // 3. ปกติ
+            btn.disabled = false;
+            statusText.innerText = `เหลือรางวัล ${allPrizes.length - dbData.taken.length} ชิ้น`;
+        }
+
+        async function spinOnline() {
+            document.getElementById('loading').style.display = 'flex';
+            
+            // ใช้ Transaction หรือ Get ล่าสุดเพื่อกันชนกัน
+            const dbRef = ref(db);
+            
+            try {
+                // ดึงข้อมูลล่าสุดจริงๆ อีกครั้งก่อนสุ่ม (กันเพื่อนกดพร้อมกัน)
+                const snapshot = await get(child(dbRef, 'gameState'));
+                let currentData = snapshot.val() || { taken: [], history: {} };
+                if (!currentData.taken) currentData.taken = [];
+                if (!currentData.history) currentData.history = {};
+
+                // ** Logic การสุ่ม **
+                // 1. ของที่เหลือ
+                const remaining = allPrizes.filter(p => !currentData.taken.includes(p));
+                
+                // 2. ตัดของต้องห้ามของฉัน
+                const myRestriction = restrictions[currentUser];
+                const validOptions = remaining.filter(item => item !== myRestriction);
+
+                if (validOptions.length === 0) {
+                    alert("ไม่เหลือรางวัลที่สามารถสุ่มได้ตามเงื่อนไข!");
+                    document.getElementById('loading').style.display = 'none';
+                    return;
+                }
+
+                // 3. สุ่ม
+                const result = validOptions[Math.floor(Math.random() * validOptions.length)];
+
+                // 4. บันทึกลง Firebase
+                currentData.taken.push(result);
+                currentData.history[currentUser] = result;
+
+                await update(ref(db, 'gameState'), {
+                    taken: currentData.taken,
+                    history: currentData.history
+                });
+
+                // สำเร็จ (UI จะอัปเดตเองเพราะ onValue ทำงานอยู่)
+                alert(`ผลการสุ่ม: คุณได้ "${result}"`);
+
+            } catch (error) {
+                console.error(error);
+                alert("เกิดข้อผิดพลาดในการเชื่อมต่อ กรุณาลองใหม่");
+            } finally {
+                document.getElementById('loading').style.display = 'none';
+            }
+        }
+    </script>
+</body>
+</html>
